@@ -1,9 +1,10 @@
 import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Cloud,
+  Copy,
   Database,
   Download,
-  HardDrive,
   RefreshCw,
   Upload,
 } from 'lucide-react';
@@ -15,6 +16,11 @@ export const SettingsPage: React.FC = () => {
   const {
     db,
     storageEngine,
+    workspaceId,
+    cloudSyncState,
+    lastCloudSyncAt,
+    pullFromCloud,
+    pushToCloud,
     updateSettings,
     shiftProjectStartDate,
     restoreDatabase,
@@ -109,17 +115,52 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Storage Scope Notice */}
-      <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-        <div className="flex items-start gap-2.5">
-          <HardDrive className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-          <div className="space-y-1">
-            <p className="font-semibold">
-              Browser-Local Persistence ({storageEngine}) Active
-            </p>
-            <p>
-              All tasks, literature records, experiments, characterization logs, and journal entries persist automatically across page refreshes and browser restarts in this browser&apos;s {storageEngine}. Browser-local records are <strong>not automatically synchronized across separate devices or browsers</strong>. Export a JSON backup regularly to move or safeguard your research records, and never commit private lab exports to public Git repositories.
-            </p>
+      {/* Cloud Sync & Offline Cache Notice */}
+      <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 text-xs text-sky-950 dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-200">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />
+            <div className="space-y-1">
+              <p className="font-semibold">
+                Cloud Storage Active (Netlify Blobs) + {storageEngine} Offline Cache
+              </p>
+              <p>
+                Workspace <code className="rounded bg-white/80 px-1.5 py-0.5 font-mono dark:bg-slate-900">{workspaceId}</code> syncs automatically to the cloud (status: <strong>{cloudSyncState}</strong>
+                {lastCloudSyncAt ? ` • last synced ${new Date(lastCloudSyncAt).toLocaleString()}` : ''}). Open{' '}
+                <code className="rounded bg-white/80 px-1.5 py-0.5 font-mono dark:bg-slate-900">
+                  {typeof window !== 'undefined' ? `${window.location.origin}/?ws=${workspaceId}` : `/?ws=${workspaceId}`}
+                </code>{' '}
+                on any phone, tablet, or computer to access the exact same research data anywhere.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => pullFromCloud()}
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-white px-2.5 py-1.5 text-xs font-medium text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-slate-900 dark:text-sky-200"
+            >
+              Pull Cloud
+            </button>
+            <button
+              type="button"
+              onClick={() => pushToCloud(true)}
+              className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-700"
+            >
+              Push Cloud
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                if (typeof window === 'undefined') return;
+                const url = `${window.location.origin}/?ws=${encodeURIComponent(workspaceId)}`;
+                await navigator.clipboard?.writeText(url);
+                setFeedback({ type: 'ok', msg: `Copied multi-device sync URL: ${url}` });
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-white px-2.5 py-1.5 text-xs font-medium text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-slate-900 dark:text-sky-200"
+            >
+              <Copy className="h-3.5 w-3.5" /> Copy Sync Link
+            </button>
           </div>
         </div>
       </div>

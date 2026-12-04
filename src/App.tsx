@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ResearchProvider, useResearch } from './context/ResearchContext';
 import { ResearchTask } from './types/research';
 import { AppLayout } from './components/layout/AppLayout';
+import { CloudSyncModal } from './components/cloud/CloudSyncModal';
 import { TaskFormModal } from './components/tasks/TaskFormModal';
 import { TaskDetailModal } from './components/tasks/TaskDetailModal';
 import { DashboardPage } from './pages/DashboardPage';
@@ -19,13 +20,20 @@ import { AnalyticsPage } from './pages/AnalyticsPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 const AppRoutes: React.FC = () => {
-  const { loading } = useResearch();
+  const { loading, cloudSyncState } = useResearch();
 
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
+  const [cloudModalOpen, setCloudModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<ResearchTask | null>(null);
   const [defaultParentId, setDefaultParentId] = useState<string | null>(null);
   const [defaultPhaseNumber, setDefaultPhaseNumber] = useState<number>(1);
+
+  useEffect(() => {
+    if (cloudSyncState === 'locked' || cloudSyncState === 'conflict') {
+      setCloudModalOpen(true);
+    }
+  }, [cloudSyncState]);
 
   const openCreateTask = (parentId: string | null = null, phaseNumber = 1) => {
     setEditingTask(null);
@@ -51,7 +59,14 @@ const AppRoutes: React.FC = () => {
   return (
     <>
       <Routes>
-        <Route element={<AppLayout onQuickAddTask={() => openCreateTask(null, 1)} />}>
+        <Route
+          element={
+            <AppLayout
+              onQuickAddTask={() => openCreateTask(null, 1)}
+              onOpenCloudSync={() => setCloudModalOpen(true)}
+            />
+          }
+        >
           <Route
             index
             element={
@@ -110,6 +125,8 @@ const AppRoutes: React.FC = () => {
         onEditTask={openEditTask}
         onOpenSubtask={(id) => setDetailTaskId(id)}
       />
+
+      <CloudSyncModal open={cloudModalOpen} onClose={() => setCloudModalOpen(false)} />
     </>
   );
 };

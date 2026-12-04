@@ -1,4 +1,11 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityLogEntry,
   CatalystBatch,
@@ -23,6 +30,15 @@ import {
   resetResearchDatabase,
   saveResearchDatabase,
 } from '../storage/indexedDbStore';
+import {
+  CloudSyncState,
+  fetchCloudWorkspace,
+  getStoredPasscode,
+  getStoredWorkspaceId,
+  pushCloudWorkspace,
+  setStoredPasscode,
+  setStoredWorkspaceId,
+} from '../storage/cloudStore';
 import { dateToWeekNumber, todayISO } from '../utils/dateUtils';
 import { derivePhaseStatusFromChildren, getEffectiveCompletion } from '../utils/calculations';
 
@@ -38,6 +54,21 @@ interface ResearchContextValue {
   loading: boolean;
   storageEngine: 'IndexedDB' | 'localStorage';
   saveStatus: 'saved' | 'saving' | 'error';
+
+  // Cloud Sync
+  workspaceId: string;
+  cloudSyncState: CloudSyncState;
+  cloudLocked: boolean;
+  lastCloudSyncAt: string | null;
+  cloudConflictData: ResearchDatabase | null;
+  cloudError: string | null;
+  pullFromCloud: () => Promise<void>;
+  pushToCloud: (force?: boolean) => Promise<boolean>;
+  switchWorkspace: (nextWorkspaceId: string, passcode?: string) => Promise<void>;
+  unlockWorkspace: (passcode: string) => Promise<boolean>;
+  setWorkspacePasscode: (newPasscode: string) => Promise<boolean>;
+  clearWorkspacePasscode: () => Promise<boolean>;
+  resolveCloudConflict: (choice: 'keep-cloud' | 'overwrite-cloud') => Promise<void>;
 
   // Settings & Decisions
   updateSettings: (updater: (prev: ProjectSettings) => ProjectSettings, logSummary?: string) => void;
@@ -149,24 +180,159 @@ function syncParentTaskRollups(tasks: ResearchTask[]): ResearchTask[] {
   });
 }
 
+function hasMeaningfulUserEdits(db: ResearchDatabase): boolean {
+  return (
+    db.literature.length > 0 ||
+    db.experiments.length > 0 ||
+    db.catalysts.length > 0 ||
+    db.characterizations.length > 0 ||
+    db.journal.length > 0 ||
+    db.chemicals.length > 0 ||
+    db.equipment.length > 0 ||
+    db.references.length > 0 ||
+    db.activityLog.length > 1 ||
+    db.tasks.some((t) => t.status !== 'Not Started' || t.completionPercentage > 0)
+  );
+}
+
 export const ResearchProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [db, setDb] = useState<ResearchDatabase | null>(null);
   const [loading, setLoading] = useState(true);
   const [storageEngine, setStorageEngine] = useState<'IndexedDB' | 'localStorage'>('IndexedDB');
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'error'>('saved');
 
+  const [workspaceId, setWorkspaceId] = useState<string>(() => getStoredWorkspaceId());
+  const [cloudSyncState, setCloudSyncState] = useState<CloudSyncState>('syncing');
+  const [cloudLocked, setCloudLocked] = useState(false);
+  const [lastCloudSyncAt, setLastCloudSyncAt] = useState<string | null>(null);
+  const [cloudConflictData, setCloudConflictData] = useState<ResearchDatabase | null>(null);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+
+  const dbRef = useRef<ResearchDatabase | null>(null);
+  const workspaceIdRef = useRef<string>(workspaceId);
+  const lastCloudUpdatedRef = useRef<string | null>(null);
+  const cloudPushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    dbRef.current = db;
+  }, [db]);
+
+  useEffect(() => {
+    workspaceIdRef.current = workspaceId;
+  }, [workspaceId]);
+
+  const syncWithCloudInternal = useCallback(
+    async (
+      targetWorkspaceId: string,
+      localCandidate: ResearchDatabase,
+      passcodeOverride?: string
+    ) => {
+      const passcode = passcodeOverride ?? getStoredPasscode(targetWorkspaceId);
+      setCloudSyncState('syncing');
+      setCloudError(null);
+
+      const res = await fetchCloudWorkspace(targetWorkspaceId, passcode);
+      if (res.status === 'unavailable') {
+        setCloudSyncState('offline');
+        return;
+      }
+      if (res.status === 'locked') {
+        setCloudLocked(true);
+        setCloudSyncState('locked');
+        return;
+      }
+
+      if (res.status === 'ok' && res.data) {
+        setCloudLocked(res.locked);
+        lastCloudUpdatedRef.current = res.updatedAt;
+        setLastCloudSyncAt(res.updatedAt);
+
+        const cloudIsNewer =
+          !localCandidate.lastUpdated ||
+          (res.updatedAt !== null && res.updatedAt >= localCandidate.lastUpdated) ||
+          !hasMeaningfulUserEdits(localCandidate);
+
+        if (cloudIsNewer) {
+          setDb(res.data);
+          await saveResearchDatabase(res.data);
+          setCloudSyncState('synced');
+          return;
+        }
+
+        // Local has newer unsynced edits — push to cloud
+        const pushRes = await pushCloudWorkspace(targetWorkspaceId, localCandidate, {
+          passcode,
+          force: true,
+        });
+        if (pushRes.ok) {
+          lastCloudUpdatedRef.current = pushRes.updatedAt ?? null;
+          setLastCloudSyncAt(pushRes.updatedAt ?? new Date().toISOString());
+          setCloudSyncState('synced');
+        } else {
+          setCloudSyncState(pushRes.unavailable ? 'offline' : 'error');
+        }
+        return;
+      }
+
+      // Cloud workspace does not exist yet — seed cloud with current workspace
+      const initPush = await pushCloudWorkspace(targetWorkspaceId, localCandidate, {
+        passcode,
+      });
+      if (initPush.ok) {
+        setCloudLocked(Boolean(initPush.locked));
+        lastCloudUpdatedRef.current = initPush.updatedAt ?? null;
+        setLastCloudSyncAt(initPush.updatedAt ?? new Date().toISOString());
+        setCloudSyncState('synced');
+      } else if (initPush.unavailable) {
+        setCloudSyncState('offline');
+      } else {
+        setCloudSyncState('error');
+        setCloudError(initPush.error ?? 'Initial cloud upload failed');
+      }
+    },
+    []
+  );
+
+  // Initial load from IndexedDB cache + Cloud sync
   useEffect(() => {
     let active = true;
-    loadResearchDatabase().then(({ db: loaded, storageEngine: engine }) => {
+    loadResearchDatabase().then(async ({ db: loaded, storageEngine: engine }) => {
       if (!active) return;
       setDb(loaded);
       setStorageEngine(engine);
       setLoading(false);
+
+      await syncWithCloudInternal(workspaceIdRef.current, loaded);
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [syncWithCloudInternal]);
+
+  // Re-check cloud when window regains focus so changes from other devices appear automatically
+  useEffect(() => {
+    const onFocus = async () => {
+      if (loading || cloudPushTimerRef.current) return;
+      const current = dbRef.current;
+      if (!current) return;
+      const wsId = workspaceIdRef.current;
+      const res = await fetchCloudWorkspace(wsId, getStoredPasscode(wsId));
+      if (res.status === 'ok' && res.data && res.updatedAt) {
+        if (
+          !lastCloudUpdatedRef.current ||
+          res.updatedAt > lastCloudUpdatedRef.current
+        ) {
+          lastCloudUpdatedRef.current = res.updatedAt;
+          setLastCloudSyncAt(res.updatedAt);
+          setDb(res.data);
+          await saveResearchDatabase(res.data);
+          setCloudSyncState('synced');
+        }
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [loading]);
 
   useEffect(() => {
     if (!db) return;
@@ -177,17 +343,227 @@ export const ResearchProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, [db?.settings.theme]);
 
-  const mutateDb = useCallback((updater: (prev: ResearchDatabase) => ResearchDatabase) => {
-    setDb((prev) => {
-      if (!prev) return prev;
-      const next = updater(prev);
-      setSaveStatus('saving');
-      saveResearchDatabase(next)
-        .then(() => setSaveStatus('saved'))
-        .catch(() => setSaveStatus('error'));
-      return next;
-    });
+  const scheduleCloudPush = useCallback((snapshot: ResearchDatabase) => {
+    if (cloudPushTimerRef.current) {
+      clearTimeout(cloudPushTimerRef.current);
+    }
+    setCloudSyncState((prev) => (prev === 'locked' ? 'locked' : 'syncing'));
+    cloudPushTimerRef.current = setTimeout(async () => {
+      cloudPushTimerRef.current = null;
+      const wsId = workspaceIdRef.current;
+      const passcode = getStoredPasscode(wsId);
+      const res = await pushCloudWorkspace(wsId, snapshot, {
+        passcode,
+        expectedUpdatedAt: lastCloudUpdatedRef.current,
+      });
+
+      if (res.ok) {
+        lastCloudUpdatedRef.current = res.updatedAt ?? null;
+        setLastCloudSyncAt(res.updatedAt ?? new Date().toISOString());
+        setCloudConflictData(null);
+        setCloudError(null);
+        setCloudSyncState('synced');
+      } else if (res.locked) {
+        setCloudLocked(true);
+        setCloudSyncState('locked');
+      } else if (res.conflict && res.cloudData) {
+        setCloudConflictData(res.cloudData);
+        setCloudSyncState('conflict');
+        setCloudError('Another device saved newer changes to the cloud.');
+      } else if (res.unavailable) {
+        setCloudSyncState('offline');
+      } else {
+        setCloudSyncState('error');
+        setCloudError(res.error ?? 'Cloud sync failed');
+      }
+    }, 500);
   }, []);
+
+  const mutateDb = useCallback(
+    (updater: (prev: ResearchDatabase) => ResearchDatabase) => {
+      setDb((prev) => {
+        if (!prev) return prev;
+        const next: ResearchDatabase = {
+          ...updater(prev),
+          lastUpdated: new Date().toISOString(),
+        };
+        setSaveStatus('saving');
+        saveResearchDatabase(next)
+          .then(() => setSaveStatus('saved'))
+          .catch(() => setSaveStatus('error'));
+        scheduleCloudPush(next);
+        return next;
+      });
+    },
+    [scheduleCloudPush]
+  );
+
+  const pullFromCloud = useCallback(async () => {
+    const wsId = workspaceIdRef.current;
+    setCloudSyncState('syncing');
+    const res = await fetchCloudWorkspace(wsId, getStoredPasscode(wsId));
+    if (res.status === 'ok' && res.data) {
+      lastCloudUpdatedRef.current = res.updatedAt;
+      setLastCloudSyncAt(res.updatedAt);
+      setCloudLocked(res.locked);
+      setCloudConflictData(null);
+      setCloudError(null);
+      setDb(res.data);
+      await saveResearchDatabase(res.data);
+      setCloudSyncState('synced');
+    } else if (res.status === 'locked') {
+      setCloudLocked(true);
+      setCloudSyncState('locked');
+    } else if (res.status === 'unavailable') {
+      setCloudSyncState('offline');
+    }
+  }, []);
+
+  const pushToCloud = useCallback(async (force = false): Promise<boolean> => {
+    const current = dbRef.current;
+    if (!current) return false;
+    const wsId = workspaceIdRef.current;
+    setCloudSyncState('syncing');
+    const res = await pushCloudWorkspace(wsId, current, {
+      passcode: getStoredPasscode(wsId),
+      expectedUpdatedAt: force ? null : lastCloudUpdatedRef.current,
+      force,
+    });
+    if (res.ok) {
+      lastCloudUpdatedRef.current = res.updatedAt ?? null;
+      setLastCloudSyncAt(res.updatedAt ?? new Date().toISOString());
+      setCloudConflictData(null);
+      setCloudError(null);
+      setCloudSyncState('synced');
+      return true;
+    }
+    if (res.locked) {
+      setCloudLocked(true);
+      setCloudSyncState('locked');
+    } else if (res.conflict && res.cloudData) {
+      setCloudConflictData(res.cloudData);
+      setCloudSyncState('conflict');
+    } else if (res.unavailable) {
+      setCloudSyncState('offline');
+    } else {
+      setCloudSyncState('error');
+      setCloudError(res.error ?? 'Cloud upload failed');
+    }
+    return false;
+  }, []);
+
+  const switchWorkspace = useCallback(
+    async (nextWorkspaceId: string, passcode?: string) => {
+      const cleanId = setStoredWorkspaceId(nextWorkspaceId);
+      setWorkspaceId(cleanId);
+      workspaceIdRef.current = cleanId;
+      lastCloudUpdatedRef.current = null;
+      if (passcode !== undefined) {
+        setStoredPasscode(cleanId, passcode);
+      }
+      const current = dbRef.current;
+      if (!current) return;
+
+      setCloudSyncState('syncing');
+      const res = await fetchCloudWorkspace(cleanId, passcode ?? getStoredPasscode(cleanId));
+      if (res.status === 'ok' && res.data) {
+        lastCloudUpdatedRef.current = res.updatedAt;
+        setLastCloudSyncAt(res.updatedAt);
+        setCloudLocked(res.locked);
+        setDb(res.data);
+        await saveResearchDatabase(res.data);
+        setCloudSyncState('synced');
+      } else if (res.status === 'locked') {
+        setCloudLocked(true);
+        setCloudSyncState('locked');
+      } else if (res.status === 'empty') {
+        // Initialize new cloud workspace from current data
+        await syncWithCloudInternal(cleanId, current, passcode);
+      } else {
+        setCloudSyncState('offline');
+      }
+    },
+    [syncWithCloudInternal]
+  );
+
+  const unlockWorkspace = useCallback(async (passcode: string): Promise<boolean> => {
+    const wsId = workspaceIdRef.current;
+    const res = await fetchCloudWorkspace(wsId, passcode);
+    if (res.status === 'ok' && res.data) {
+      setStoredPasscode(wsId, passcode);
+      setCloudLocked(res.locked);
+      lastCloudUpdatedRef.current = res.updatedAt;
+      setLastCloudSyncAt(res.updatedAt);
+      setCloudError(null);
+      setDb(res.data);
+      await saveResearchDatabase(res.data);
+      setCloudSyncState('synced');
+      return true;
+    }
+    setCloudError('Incorrect passcode for this cloud workspace.');
+    return false;
+  }, []);
+
+  const setWorkspacePasscode = useCallback(async (newPasscode: string): Promise<boolean> => {
+    const current = dbRef.current;
+    if (!current || !newPasscode.trim()) return false;
+    const wsId = workspaceIdRef.current;
+    const oldPasscode = getStoredPasscode(wsId);
+    const res = await pushCloudWorkspace(wsId, current, {
+      passcode: oldPasscode,
+      newPasscode: newPasscode.trim(),
+      force: true,
+    });
+    if (res.ok) {
+      setStoredPasscode(wsId, newPasscode.trim());
+      setCloudLocked(true);
+      lastCloudUpdatedRef.current = res.updatedAt ?? null;
+      setLastCloudSyncAt(res.updatedAt ?? new Date().toISOString());
+      setCloudSyncState('synced');
+      return true;
+    }
+    setCloudError(res.error ?? 'Failed to set passcode');
+    return false;
+  }, []);
+
+  const clearWorkspacePasscode = useCallback(async (): Promise<boolean> => {
+    const current = dbRef.current;
+    if (!current) return false;
+    const wsId = workspaceIdRef.current;
+    const res = await pushCloudWorkspace(wsId, current, {
+      passcode: getStoredPasscode(wsId),
+      clearPasscode: true,
+      force: true,
+    });
+    if (res.ok) {
+      setStoredPasscode(wsId, '');
+      setCloudLocked(false);
+      lastCloudUpdatedRef.current = res.updatedAt ?? null;
+      setLastCloudSyncAt(res.updatedAt ?? new Date().toISOString());
+      setCloudSyncState('synced');
+      return true;
+    }
+    setCloudError(res.error ?? 'Failed to clear passcode');
+    return false;
+  }, []);
+
+  const resolveCloudConflict = useCallback(
+    async (choice: 'keep-cloud' | 'overwrite-cloud') => {
+      if (choice === 'keep-cloud' && cloudConflictData) {
+        setDb(cloudConflictData);
+        await saveResearchDatabase(cloudConflictData);
+        lastCloudUpdatedRef.current = cloudConflictData.lastUpdated;
+        setCloudConflictData(null);
+        setCloudError(null);
+        setCloudSyncState('synced');
+        return;
+      }
+      if (choice === 'overwrite-cloud') {
+        await pushToCloud(true);
+      }
+    },
+    [cloudConflictData, pushToCloud]
+  );
 
   const updateSettings = useCallback(
     (updater: (prev: ProjectSettings) => ProjectSettings, logSummary?: string) => {
@@ -991,11 +1367,16 @@ export const ResearchProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const restoreDatabase = useCallback(
     (incoming: ResearchDatabase, mode: 'replace' | 'merge') => {
       if (mode === 'replace') {
-        setDb(incoming);
+        const next: ResearchDatabase = {
+          ...incoming,
+          lastUpdated: new Date().toISOString(),
+        };
+        setDb(next);
         setSaveStatus('saving');
-        saveResearchDatabase(incoming)
+        saveResearchDatabase(next)
           .then(() => setSaveStatus('saved'))
           .catch(() => setSaveStatus('error'));
+        scheduleCloudPush(next);
         return;
       }
 
@@ -1028,14 +1409,15 @@ export const ResearchProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         };
       });
     },
-    [mutateDb]
+    [mutateDb, scheduleCloudPush]
   );
 
   const resetToInitialTemplate = useCallback(async () => {
     const fresh = await resetResearchDatabase();
     setDb(fresh);
     setSaveStatus('saved');
-  }, []);
+    scheduleCloudPush(fresh);
+  }, [scheduleCloudPush]);
 
   return (
     <ResearchContext.Provider
@@ -1044,6 +1426,19 @@ export const ResearchProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         loading,
         storageEngine,
         saveStatus,
+        workspaceId,
+        cloudSyncState,
+        cloudLocked,
+        lastCloudSyncAt,
+        cloudConflictData,
+        cloudError,
+        pullFromCloud,
+        pushToCloud,
+        switchWorkspace,
+        unlockWorkspace,
+        setWorkspacePasscode,
+        clearWorkspacePasscode,
+        resolveCloudConflict,
         updateSettings,
         shiftProjectStartDate,
         addTask,

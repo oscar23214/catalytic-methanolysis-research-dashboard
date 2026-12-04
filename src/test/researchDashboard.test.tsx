@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createInitialDatabase } from '../data/initialSeed';
 import {
@@ -6,6 +6,12 @@ import {
   saveResearchDatabase,
   validateImportedDatabase,
 } from '../storage/indexedDbStore';
+import {
+  fetchCloudWorkspace,
+  getStoredWorkspaceId,
+  pushCloudWorkspace,
+  setStoredWorkspaceId,
+} from '../storage/cloudStore';
 import {
   computeHydrogenGenerationRateFromInputs,
   computeHydrogenYieldFromInputs,
@@ -183,5 +189,45 @@ describe('Catalytic Methanolysis Research Dashboard Core Logic', () => {
     await waitFor(() => {
       expect(screen.getByText(/Verify gas burette calibration/i)).toBeTruthy();
     });
+  });
+
+  it('sanitizes workspace IDs and handles cloud sync fetch/push responses', async () => {
+    const clean = setStoredWorkspaceId('lab-team_2026!');
+    expect(clean).toBe('lab-team_2026');
+    expect(getStoredWorkspaceId()).toBe('lab-team_2026');
+
+    const db = createInitialDatabase();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/workspace')) {
+        return new Response(
+          JSON.stringify({
+            exists: true,
+            workspaceId: 'lab-team_2026',
+            locked: false,
+            updatedAt: '2026-12-04T18:50:00.000Z',
+            data: db,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    const fetched = await fetchCloudWorkspace('lab-team_2026');
+    expect(fetched.status).toBe('ok');
+    expect(fetched.data?.tasks.length).toBe(db.tasks.length);
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ ok: true, updatedAt: '2026-12-04T18:51:00.000Z', locked: true }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    );
+    const pushed = await pushCloudWorkspace('lab-team_2026', db, { newPasscode: '1234' });
+    expect(pushed.ok).toBe(true);
+    expect(pushed.locked).toBe(true);
+
+    fetchSpy.mockRestore();
   });
 });

@@ -6,9 +6,11 @@ import {
   BookOpen,
   CalendarRange,
   CheckSquare,
-  Database,
+  Cloud,
+  CloudOff,
   FlaskConical,
   LayoutDashboard,
+  Lock,
   Map,
   Menu,
   Microscope,
@@ -45,13 +47,40 @@ const NAV_ITEMS: NavItem[] = [
 
 interface AppLayoutProps {
   onQuickAddTask: () => void;
+  onOpenCloudSync: () => void;
 }
 
-export const AppLayout: React.FC<AppLayoutProps> = ({ onQuickAddTask }) => {
-  const { db, storageEngine, saveStatus, updateSettings } = useResearch();
+export const AppLayout: React.FC<AppLayoutProps> = ({
+  onQuickAddTask,
+  onOpenCloudSync,
+}) => {
+  const { db, storageEngine, cloudSyncState, workspaceId, updateSettings } =
+    useResearch();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const isDark = db?.settings.theme === 'dark';
+
+  const cloudLabel =
+    cloudSyncState === 'synced'
+      ? 'Cloud Synced'
+      : cloudSyncState === 'syncing'
+      ? 'Syncing…'
+      : cloudSyncState === 'locked'
+      ? 'Locked'
+      : cloudSyncState === 'conflict'
+      ? 'Sync Conflict'
+      : cloudSyncState === 'offline'
+      ? 'Offline Cache'
+      : 'Sync Error';
+
+  const cloudBadgeStyle =
+    cloudSyncState === 'synced'
+      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+      : cloudSyncState === 'syncing'
+      ? 'bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300'
+      : cloudSyncState === 'locked' || cloudSyncState === 'conflict'
+      ? 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
+      : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300';
 
   const toggleTheme = () => {
     updateSettings(
@@ -108,28 +137,30 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ onQuickAddTask }) => {
       </div>
 
       <div className="border-t border-slate-200 p-3 dark:border-slate-800">
-        <div className="rounded-lg bg-slate-100/80 p-2.5 text-xs dark:bg-slate-800/70">
+        <button
+          type="button"
+          onClick={onOpenCloudSync}
+          className="w-full rounded-lg bg-slate-100/80 p-2.5 text-left text-xs transition hover:bg-slate-200/70 dark:bg-slate-800/70 dark:hover:bg-slate-800"
+        >
           <div className="flex items-center justify-between font-medium text-slate-700 dark:text-slate-300">
             <span className="flex items-center gap-1.5">
-              <Database className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-              {storageEngine}
+              {cloudSyncState === 'offline' ? (
+                <CloudOff className="h-3.5 w-3.5 text-slate-500" />
+              ) : cloudSyncState === 'locked' ? (
+                <Lock className="h-3.5 w-3.5 text-amber-500" />
+              ) : (
+                <Cloud className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+              )}
+              Netlify Cloud
             </span>
-            <span
-              className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                saveStatus === 'saved'
-                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-                  : saveStatus === 'saving'
-                  ? 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
-                  : 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
-              }`}
-            >
-              {saveStatus === 'saved' ? 'Saved' : saveStatus === 'saving' ? 'Saving…' : 'Error'}
+            <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${cloudBadgeStyle}`}>
+              {cloudLabel}
             </span>
           </div>
-          <p className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-            Local browser persistence active. Export JSON backups in Settings.
+          <p className="mt-1 truncate text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+            Workspace: {workspaceId} • {storageEngine} cache
           </p>
-        </div>
+        </button>
       </div>
     </div>
   );
@@ -185,6 +216,15 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ onQuickAddTask }) => {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenCloudSync}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              title="Cloud Sync & Multi-Device Access"
+            >
+              <Cloud className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+              <span className="hidden md:inline">{cloudLabel}</span>
+            </button>
             <button
               type="button"
               onClick={toggleTheme}

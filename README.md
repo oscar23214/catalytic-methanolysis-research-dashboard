@@ -16,11 +16,12 @@ A full-featured scientific research project management web application built for
 - **Research Journal, Lab Inventory & Milestones**: Categorized research diary, Chemical & Reagent inventory, Equipment inventory, Research references, and editable Milestones.
 - **Analytics & Data Backup**: Live Recharts visualizations, Light/Dark theme, IndexedDB persistence with localStorage fallback, full JSON backup/restore (replace or merge), and CSV exports.
 
-## Data Persistence & Privacy
+## Data Persistence & Cloud Sync
 
-- All workspace data persists automatically in the browser via **IndexedDB** (with `localStorage` fallback).
-- Browser-local records stay on your device and are **not** automatically synchronized between browsers or devices. Use **Settings & Backup → Download Full JSON Backup** regularly.
-- Never commit private lab exports, `.backup.json` files, or credentials to a public repository.
+- **Automatic Cloud Persistence (Netlify Functions + Netlify Blobs):** All workspace data syncs automatically to `/api/workspace` stored in **Netlify Blobs** (`consistency: "strong"`), making your research records accessible from any device or browser.
+- **Multi-Device Link & Optional Passcode:** Open `https://<your-site>/?ws=<workspaceId>` on any phone, tablet, or computer to access the same workspace, and optionally lock it with a SHA-256 salted passcode.
+- **Offline Cache & Backup:** IndexedDB (with `localStorage` fallback) caches your workspace locally for instant startup and offline resilience. Use **Settings & Backup → Download Full JSON Backup** for portable archives.
+- Never commit private lab exports, `.backup.json` files, `.netlify/`, or credentials to a public repository.
 
 ## Tech Stack
 
