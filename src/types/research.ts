@@ -307,9 +307,51 @@ export interface ActivityLogEntry {
     | 'Journal'
     | 'Inventory'
     | 'Milestone'
+    | 'Vault'
     | 'Settings';
   action: string;
   summary: string;
+}
+
+export type VaultItemType = 'image' | 'table' | 'text' | 'file' | 'keyvalue';
+
+export interface VaultTableData {
+  columns: string[];
+  rows: string[][];
+}
+
+export interface VaultKeyValuePair {
+  id: string;
+  key: string;
+  value: string;
+  unit?: string;
+}
+
+export interface VaultFileMeta {
+  key: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  cloudUrl?: string;
+  localDataUrl?: string;
+}
+
+export interface DataVaultItem {
+  id: string;
+  title: string;
+  type: VaultItemType;
+  category: string;
+  tags: string[];
+  description: string;
+  textContent?: string;
+  tableData?: VaultTableData;
+  keyValues?: VaultKeyValuePair[];
+  fileMeta?: VaultFileMeta;
+  relatedTaskId?: string;
+  relatedExperimentId?: string;
+  relatedCatalystId?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ResearchDatabase {
@@ -327,5 +369,6 @@ export interface ResearchDatabase {
   equipment: EquipmentItem[];
   references: ReferenceItem[];
   milestones: MilestoneItem[];
+  vaultItems?: DataVaultItem[];
   activityLog: ActivityLogEntry[];
 }

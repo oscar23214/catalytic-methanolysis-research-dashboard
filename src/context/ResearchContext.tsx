@@ -11,6 +11,7 @@ import {
   CatalystBatch,
   CharacterizationRecord,
   ChemicalItem,
+  DataVaultItem,
   EquipmentItem,
   ExperimentRecord,
   FeedstockRecord,
@@ -130,6 +131,11 @@ interface ResearchContextValue {
   addMilestone: (item: Omit<MilestoneItem, 'id'>) => void;
   updateMilestone: (id: string, patch: Partial<MilestoneItem>) => void;
   deleteMilestone: (id: string) => void;
+
+  // Data Vault (Any Data: Images, Tables, Text, Files, Key-Value)
+  addVaultItem: (item: Omit<DataVaultItem, 'id' | 'createdAt' | 'updatedAt'>) => DataVaultItem;
+  updateVaultItem: (id: string, patch: Partial<DataVaultItem>) => void;
+  deleteVaultItem: (id: string) => void;
 
   // Backup / Restore / Reset
   restoreDatabase: (incoming: ResearchDatabase, mode: 'replace' | 'merge') => void;
@@ -1364,6 +1370,63 @@ export const ResearchProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [mutateDb]
   );
 
+  // Data Vault CRUD
+  const addVaultItem = useCallback(
+    (item: Omit<DataVaultItem, 'id' | 'createdAt' | 'updatedAt'>) => {
+      const nowIso = new Date().toISOString();
+      const created: DataVaultItem = {
+        ...item,
+        id: makeId('vault'),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      mutateDb((prev) => ({
+        ...prev,
+        vaultItems: [created, ...(prev.vaultItems ?? [])],
+        activityLog: appendActivity(
+          prev.activityLog,
+          'Vault',
+          'Added Item',
+          `Stored ${created.type} item "${created.title}" in Data Vault`
+        ),
+      }));
+      return created;
+    },
+    [mutateDb]
+  );
+
+  const updateVaultItem = useCallback(
+    (id: string, patch: Partial<DataVaultItem>) => {
+      const nowIso = new Date().toISOString();
+      mutateDb((prev) => ({
+        ...prev,
+        vaultItems: (prev.vaultItems ?? []).map((item) =>
+          item.id === id ? { ...item, ...patch, updatedAt: nowIso } : item
+        ),
+      }));
+    },
+    [mutateDb]
+  );
+
+  const deleteVaultItem = useCallback(
+    (id: string) => {
+      mutateDb((prev) => {
+        const target = (prev.vaultItems ?? []).find((v) => v.id === id);
+        return {
+          ...prev,
+          vaultItems: (prev.vaultItems ?? []).filter((v) => v.id !== id),
+          activityLog: appendActivity(
+            prev.activityLog,
+            'Vault',
+            'Removed Item',
+            `Removed "${target?.title ?? id}" from Data Vault`
+          ),
+        };
+      });
+    },
+    [mutateDb]
+  );
+
   const restoreDatabase = useCallback(
     (incoming: ResearchDatabase, mode: 'replace' | 'merge') => {
       if (mode === 'replace') {
@@ -1400,6 +1463,7 @@ export const ResearchProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           equipment: mergeById(prev.equipment, incoming.equipment),
           references: mergeById(prev.references, incoming.references),
           milestones: mergeById(prev.milestones, incoming.milestones),
+          vaultItems: mergeById(prev.vaultItems ?? [], incoming.vaultItems ?? []),
           activityLog: appendActivity(
             prev.activityLog,
             'Settings',
@@ -1484,6 +1548,9 @@ export const ResearchProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         addMilestone,
         updateMilestone,
         deleteMilestone,
+        addVaultItem,
+        updateVaultItem,
+        deleteVaultItem,
         restoreDatabase,
         resetToInitialTemplate,
       }}

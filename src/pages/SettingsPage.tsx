@@ -254,7 +254,8 @@ export const SettingsPage: React.FC = () => {
             <p className="mt-1 text-xs text-slate-500">
               Current records: {db.tasks.length} tasks • {db.literature.length} papers •{' '}
               {db.experiments.length} experiments • {db.catalysts.length} catalysts •{' '}
-              {db.characterizations.length} characterizations • {db.journal.length} journal entries.
+              {db.characterizations.length} characterizations • {db.journal.length} journal entries •{' '}
+              {(db.vaultItems ?? []).length} vault items.
             </p>
 
             <div className="mt-4 flex flex-wrap items-center gap-3">

@@ -187,3 +187,70 @@ export async function pushCloudWorkspace(
     return { ok: false, unavailable: true };
   }
 }
+
+export interface CloudFileUploadResult {
+  ok: boolean;
+  unavailable?: boolean;
+  error?: string;
+  key?: string;
+  fileName?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  url?: string;
+}
+
+export async function uploadCloudFile(
+  workspaceId: string,
+  file: File,
+  passcode = ''
+): Promise<CloudFileUploadResult> {
+  try {
+    const form = new FormData();
+    form.append('file', file);
+    const res = await fetch(
+      `/api/files?workspaceId=${encodeURIComponent(workspaceId)}`,
+      {
+        method: 'POST',
+        headers: passcode ? { 'x-workspace-passcode': passcode } : {},
+        body: form,
+      }
+    );
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) {
+      return { ok: false, unavailable: true };
+    }
+    const payload = await res.json();
+    if (!res.ok) {
+      return { ok: false, error: payload.error || `Upload failed (${res.status})` };
+    }
+    return {
+      ok: true,
+      key: payload.key,
+      fileName: payload.fileName,
+      mimeType: payload.mimeType,
+      sizeBytes: payload.sizeBytes,
+      url: payload.url,
+    };
+  } catch {
+    return { ok: false, unavailable: true };
+  }
+}
+
+export async function deleteCloudFile(
+  workspaceId: string,
+  key: string,
+  passcode = ''
+): Promise<void> {
+  try {
+    await fetch(
+      `/api/files?workspaceId=${encodeURIComponent(workspaceId)}&key=${encodeURIComponent(key)}`,
+      {
+        method: 'DELETE',
+        headers: passcode ? { 'x-workspace-passcode': passcode } : {},
+      }
+    );
+  } catch {
+    // Ignore cleanup network errors
+  }
+}
+

@@ -11,6 +11,7 @@ import {
   getStoredWorkspaceId,
   pushCloudWorkspace,
   setStoredWorkspaceId,
+  uploadCloudFile,
 } from '../storage/cloudStore';
 import {
   computeHydrogenGenerationRateFromInputs,
@@ -228,6 +229,45 @@ describe('Catalytic Methanolysis Research Dashboard Core Logic', () => {
     expect(pushed.ok).toBe(true);
     expect(pushed.locked).toBe(true);
 
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          key: 'abc-sem.png',
+          fileName: 'sem.png',
+          mimeType: 'image/png',
+          sizeBytes: 120,
+          url: '/api/files?workspaceId=lab-team_2026&key=abc-sem.png',
+        }),
+        { status: 201, headers: { 'content-type': 'application/json' } }
+      )
+    );
+    const dummyFile = new File(['pngdata'], 'sem.png', { type: 'image/png' });
+    const uploaded = await uploadCloudFile('lab-team_2026', dummyFile);
+    expect(uploaded.ok).toBe(true);
+    expect(uploaded.url).toContain('/api/files');
+
     fetchSpy.mockRestore();
+  });
+
+  it('supports creating custom tables and text items inside Data Vault', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getAllByRole('link', { name: /Data Vault/i }).length).toBeGreaterThan(0);
+    });
+
+    fireEvent.click(screen.getByRole('link', { name: /Data Vault/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Research Data Vault/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /\+ Custom Table/i }));
+    const titleInput = screen.getByPlaceholderText(/SEM Image of Sulfonated Biochar/i);
+    fireEvent.change(titleInput, { target: { value: 'Catalyst Screening Matrix' } });
+    fireEvent.click(screen.getByRole('button', { name: /Store in Data Vault/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Catalyst Screening Matrix/i)).toBeTruthy();
+    });
   });
 });

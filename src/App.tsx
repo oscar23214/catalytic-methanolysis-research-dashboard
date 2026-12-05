@@ -15,6 +15,7 @@ import { ExperimentsPage } from './pages/ExperimentsPage';
 import { CatalystsPage } from './pages/CatalystsPage';
 import { CharacterizationPage } from './pages/CharacterizationPage';
 import { JournalPage } from './pages/JournalPage';
+import { DataVaultPage } from './pages/DataVaultPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -104,6 +105,7 @@ const AppRoutes: React.FC = () => {
           <Route path="/catalysts" element={<CatalystsPage />} />
           <Route path="/characterization" element={<CharacterizationPage />} />
           <Route path="/journal" element={<JournalPage />} />
+          <Route path="/vault" element={<DataVaultPage />} />
           <Route path="/inventory" element={<InventoryPage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/settings" element={<SettingsPage />} />

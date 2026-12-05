@@ -415,6 +415,7 @@ export function createInitialDatabase(): ResearchDatabase {
     equipment: [],
     references: [],
     milestones: buildInitialMilestones(startDate),
+    vaultItems: [],
     activityLog: [
       {
         id: 'log-init-1',
